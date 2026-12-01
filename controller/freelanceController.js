@@ -200,17 +200,29 @@ export const getAllFreelances = async (req, res, next) => {
 
     let query = {};
 
-    switch (status) {
-      case "community":
-        query.c_by = user._id;
-        break;
-      case "pending":
-      case "approved":
-      case "rejected":
-        query.status = status;
-        break;
-      default:
-        query.status = "pending";
+    if (user?.role === "company") {
+      const company = await Company.findOne({ userId: user._id }).select("companyName").lean();
+      const escapedName = company?.companyName?.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const nameRegex = escapedName ? new RegExp(`^${escapedName}$`, "i") : null;
+      query = {
+        $or: [
+          { c_by: user._id },
+          ...(nameRegex ? [{ companyName: nameRegex }, { organizer: nameRegex }] : []),
+        ],
+      };
+    } else {
+      switch (status) {
+        case "community":
+          query.c_by = user._id;
+          break;
+        case "pending":
+        case "approved":
+        case "rejected":
+          query.status = status;
+          break;
+        default:
+          query.status = "pending";
+      }
     }
 
     const freelances = await Freelance.find(query)

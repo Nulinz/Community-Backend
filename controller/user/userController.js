@@ -1287,17 +1287,33 @@ const parsePortfolioInputs = (body = {}) => {
   };
 
   const parsedPortfolios = safeJsonParse(body.portfolios);
-  const parsedPortfolio = safeJsonParse(body.portfolio);
-  const parsedFieldName = safeJsonParse(body.field_name);
+  const parsedPortfolio = safeJsonParse(
+    body.portfolio ?? body.portfolioUrl ?? body.portfolio_url ?? body.portfolioLink ?? body.portfolio_link ?? body.links
+  );
+  const parsedFieldName = safeJsonParse(body.field_name ?? body.fieldName);
 
   const rawList = [];
+
+  const extractUrl = (item) =>
+    item.portfolio ||
+    item.url ||
+    item.link ||
+    item.portfolioUrl ||
+    item.portfolio_url ||
+    item.portfolioLink ||
+    item.href ||
+    item.value ||
+    "";
+
+  const extractLabel = (item, fallback = "Portfolio") =>
+    item.field_name || item.fieldName || item.name || item.title || item.label || fallback;
 
   // 1. Direct portfolios array payload
   if (Array.isArray(parsedPortfolios)) {
     for (const item of parsedPortfolios) {
       if (typeof item === "object" && item !== null) {
-        const u = item.portfolio || item.url || item.link || "";
-        const n = item.field_name || item.name || item.title || "Portfolio";
+        const u = extractUrl(item);
+        const n = extractLabel(item);
         if (typeof u === "string" && u.trim()) {
           rawList.push({ field_name: String(n).trim() || "Portfolio", portfolio: u.trim() });
         }
@@ -1307,7 +1323,43 @@ const parsePortfolioInputs = (body = {}) => {
     }
   }
 
-  // 2. Multi-value or single portfolio & field_name keys
+  // 2. Bracketed multipart/form-data keys (e.g. portfolios[0][portfolio], portfolios[0][field_name], portfolio[0])
+  const indexedGroups = new Map();
+  for (const [key, val] of Object.entries(body)) {
+    const nestedMatch = key.match(/^portfolios\[(\d+)\]\[([^\]]+)\]$/i);
+    if (nestedMatch) {
+      const idx = nestedMatch[1];
+      const prop = nestedMatch[2];
+      if (!indexedGroups.has(idx)) indexedGroups.set(idx, {});
+      indexedGroups.get(idx)[prop] = val;
+      continue;
+    }
+
+    const flatPortfolioMatch = key.match(/^portfolios?\[(\d+)\]$/i);
+    if (flatPortfolioMatch) {
+      const idx = `flat_${flatPortfolioMatch[1]}`;
+      if (!indexedGroups.has(idx)) indexedGroups.set(idx, {});
+      indexedGroups.get(idx).portfolio = val;
+      continue;
+    }
+
+    const flatFieldMatch = key.match(/^field_?name\[(\d+)\]$/i);
+    if (flatFieldMatch) {
+      const idx = `flat_${flatFieldMatch[1]}`;
+      if (!indexedGroups.has(idx)) indexedGroups.set(idx, {});
+      indexedGroups.get(idx).field_name = val;
+    }
+  }
+
+  for (const group of indexedGroups.values()) {
+    const u = extractUrl(group);
+    const n = extractLabel(group);
+    if (typeof u === "string" && u.trim()) {
+      rawList.push({ field_name: String(n).trim() || "Portfolio", portfolio: u.trim() });
+    }
+  }
+
+  // 3. Multi-value or single portfolio & field_name keys
   const portfolioValues = Array.isArray(parsedPortfolio)
     ? parsedPortfolio
     : parsedPortfolio !== undefined && parsedPortfolio !== null
@@ -1323,8 +1375,9 @@ const parsePortfolioInputs = (body = {}) => {
   for (let i = 0; i < portfolioValues.length; i++) {
     const item = portfolioValues[i];
     if (typeof item === "object" && item !== null) {
-      const u = item.portfolio || item.url || item.link || "";
-      const n = item.field_name || item.name || (fieldNameValues[i] ? String(fieldNameValues[i]).trim() : "Portfolio");
+      const u = extractUrl(item);
+      const fallbackName = fieldNameValues[i] ? String(fieldNameValues[i]).trim() : "Portfolio";
+      const n = extractLabel(item, fallbackName);
       if (typeof u === "string" && u.trim()) {
         rawList.push({ field_name: String(n).trim() || "Portfolio", portfolio: u.trim() });
       }
@@ -1406,9 +1459,9 @@ const applyJob = async (req, res) => {
       });
     }
 
-    if (jobType === "Job" || jobType === "Internship") {
+    if (resolvedJobType === "Job" || resolvedJobType === "Internship") {
       trackUniqueTarget(userId, "opportunities", job._id);
-    } else if (jobType === "Freelance") {
+    } else if (resolvedJobType === "Freelance") {
       trackUniqueTarget(userId, "envy_projects", job._id);
     }
 
@@ -2796,12 +2849,17 @@ const createExternalJobApplication = async (req, res) => {
     // Resolve user's latest stored resume if available
     const latestResume = await Resume.findOne({ userId }).sort({ createdAt: -1 }).select("_id").lean();
 
+    // Parse any portfolio links submitted with the external application
+    const portfolioList = parsePortfolioInputs(body);
+
     // Create AppliedJob record marked as external
     const application = await AppliedJob.create({
       userId,
       jobId: targetJobId,
       jobType: resolvedJobType || "Job",
       resumeId: latestResume?._id || null,
+      portfolios: portfolioList,
+      portfolio: portfolioList.length > 0 ? portfolioList : null,
       c_by: jobDoc.c_by || null,
       status: "applied",
       isExternal: true,

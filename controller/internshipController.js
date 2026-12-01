@@ -187,7 +187,20 @@ export const getAllInternships = async (req, res, next) => {
     const user = req.user;
     const { status } = req.query;
 
-    const query = buildStatusQuery(user, status);
+    let query;
+    if (user?.role === "company") {
+      const company = await Company.findOne({ userId: user._id }).select("companyName").lean();
+      const escapedName = company?.companyName?.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const nameRegex = escapedName ? new RegExp(`^${escapedName}$`, "i") : null;
+      query = {
+        $or: [
+          { c_by: user._id },
+          ...(nameRegex ? [{ companyName: nameRegex }, { organizer: nameRegex }] : []),
+        ],
+      };
+    } else {
+      query = buildStatusQuery(user, status);
+    }
 
     const internships = await Internship.find(query)
       .sort({ createdAt: -1 })

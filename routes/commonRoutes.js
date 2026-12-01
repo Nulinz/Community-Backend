@@ -1,8 +1,16 @@
 import express from "express";
-import { isAuthenticated } from "../middleware/authMiddleware.js";
+import { isAuthenticated, authorizeRoles } from "../middleware/authMiddleware.js";
 import { deleteModuleItem, deleteModulePost } from "../controller/commonController.js";
+import { submitAppWaitlist, getAppWaitlistLeads } from "../controller/appWaitlistController.js";
 
 const router = express.Router();
+
+/**
+ * Public lead-capture endpoint for upcoming app waitlist (e.g., iOS App Store).
+ * Admin GET endpoint lists captured leads for conversion follow-up.
+ */
+router.post("/app-waitlist", submitAppWaitlist);
+router.get("/app-waitlist", isAuthenticated, authorizeRoles("admin"), getAppWaitlistLeads);
 
 /**
  * Universal deletion route serving all client modules (Events, Competitions,
